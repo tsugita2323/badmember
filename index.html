@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>レベル別・ペア被り回避マッチングシステム</title>
+    <style>
+        body { font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #f4f7f6; color: #333; padding: 20px; display: flex; justify-content: center; }
+        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 100%; max-width: 650px; }
+        h1 { text-align: center; font-size: 22px; color: #2c3e50; margin-bottom: 20px; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 14px; }
+        .note { font-size: 12px; color: #7f8c8d; margin-bottom: 5px; }
+        textarea, input[type="number"] { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+        textarea { resize: vertical; }
+        .btn-group { display: flex; gap: 10px; margin-top: 10px; }
+        button { flex: 1; padding: 12px; border: none; border-radius: 6px; font-size: 16px; cursor: pointer; font-weight: bold; transition: background 0.2s; }
+        .btn-match { background-color: #e67e22; color: white; }
+        .btn-match:hover { background-color: #d35400; }
+        .btn-reset { background-color: #95a5a6; color: white; }
+        .btn-reset:hover { background-color: #7f8c8d; }
+        .result-section { margin-top: 25px; border-top: 2px dashed #eee; padding-top: 20px; }
+        .result-title { font-weight: bold; color: #2c3e50; margin-bottom: 10px; display: flex; justify-content: space-between; }
+        .history-count { font-size: 12px; color: #7f8c8d; font-weight: normal; }
+        .court-card { background: #fcfcfc; border: 1px solid #dcdde1; padding: 15px; border-radius: 6px; margin-bottom: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.02); }
+        .level-上級 { border-left: 6px solid #e74c3c; }
+        .level-中級 { border-left: 6px solid #3498db; }
+        .level-初級 { border-left: 6px solid #2ecc71; }
+        .court-header { font-weight: bold; font-size: 16px; margin-bottom: 10px; display: flex; justify-content: space-between; }
+        .level-badge { font-size: 12px; padding: 2px 8px; border-radius: 12px; color: white; }
+        .badge-上級 { background-color: #e74c3c; }
+        .badge-中級 { background-color: #3498db; }
+        .badge-初級 { background-color: #2ecc71; }
+        .match-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+        .team { background: #eef2f7; padding: 8px 12px; border-radius: 4px; font-weight: bold; flex: 1; text-align: center; min-width: 140px; }
+        .team-power { display: block; font-size: 11px; color: #7f8c8d; font-weight: normal; margin-top: 2px; }
+        .vs { color: #e74c3c; font-weight: bold; font-size: 14px; margin: 0 10px; }
+        .rest-box { background: #fdf2e9; border: 1px solid #f5b041; padding: 12px; border-radius: 6px; color: #d35400; font-weight: bold; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>👥 レベル別コート分け ＆ ペア被り防止</h1>
+    
+    <div class="form-group">
+        <label for="participantsInput">参加者と戦闘力リスト</label>
+        <div class="note">※「名前,戦闘力」で入力。自動でレベル別に分かれ、さらに過去のペア被りを防ぎます。</div>
+        <textarea id="participantsInput" rows="10">
+プレイヤーA, 95
+プレイヤーB, 90
+プレイヤーC, 88
+プレイヤーD, 82
+プレイヤーE, 65
+プレイヤーF, 60
+プレイヤーG, 55
+プレイヤーH, 50
+プレイヤーI, 30
+プレイヤーJ, 25
+プレイヤーK, 20
+プレイヤーL, 15
+プレイヤーM, 10</textarea>
+    </div>
+    
+    <div class="form-group">
+        <label for="courtCountInput">利用可能なコート数</label>
+        <input type="number" id="courtCountInput" value="3" min="1">
+    </div>
+    
+    <div class="btn-group">
+        <button class="btn-match" onclick="generateSmartMatches()">レベル別コート割り当て実行！</button>
+        <button class="btn-reset" onclick="resetHistory()">履歴をリセット</button>
+    </div>
+
+    <div class="result-section" id="resultWrapper" style="display: none;">
+        <div class="result-title">
+            <span>🎾 コート割り当て結果</span>
+            <span id="historyInfo" class="history-count">現在の蓄積履歴: 0件</span>
+        </div>
+        <div id="matchContainer"></div>
+        <div class="result-title" style="margin-top: 20px;">☕ お休み・待機メンバー</div>
+        <div id="restContainer" class="rest-box"></div>
+    </div>
+</div>
+
+<script>
+let pairHistory = {};
+
+function getPairKey(name1, name2) {
+    return name1 < name2 ? `${name1}-${name2}` : `${name2}-${name1}`;
+}
+
+function getPairCount(name1, name2) {
+    const key = getPairKey(name1, name2);
+    return pairHistory[key] || 0;
+}
+
+function recordPair(name1, name2) {
+    const key = getPairKey(name1, name2);
+    if (!pairHistory[key]) pairHistory[key] = 0;
+    pairHistory[key]++;
+}
+
+function resetHistory() {
+    pairHistory = {};
+    document.getElementById('historyInfo').textContent = "現在の蓄積履歴: 0件";
+    alert("ペアの対戦履歴をリセットしました。");
+}
+
+function generateSmartMatches() {
+    const inputText = document.getElementById('participantsInput').value;
+    const maxCourts = parseInt(document.getElementById('courtCountInput').value, 10);
+
+    // 1. データのパース
+    const lines = inputText.split('\n').map(p => p.trim()).filter(p => p !== '');
+    let allPlayers = [];
+    for (let line of lines) {
+        const parts = line.split(/[,，]/);
+        const name = parts[0].trim();
+        const power = (parts[1] && !isNaN(parts[1].trim())) ? parseInt(parts[1].trim(), 10) : 50;
+        if (name) { allPlayers.push({ name, power }); }
+    }
+
+    if (allPlayers.length < 4) {
+        alert("2vs2を行うには最低4人の参加者が必要です。");
+        return;
+    }
+
+    // 2. 【改善】最初にお休みメンバーを完全ランダムに決定する（ローテーションの担保）
+    const totalSlots = Math.min(maxCourts * 4, Math.floor(allPlayers.length / 4) * 4);
+    
+    // 一度全体をランダムシャッフル
+    let tempPlayers = [...allPlayers];
+    for (let i = tempPlayers.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [tempPlayers[i], tempPlayers[j]] = [tempPlayers[j], tempPlayers[i]];
+    }
+    
+    // 今回試合に出る人（slots分）と、お休みする人に分ける
+    const activePlayers = tempPlayers.slice(0, totalSlots);
+    const restPlayers = tempPlayers.slice(totalSlots);
+
+    // 3. 試合に出る人たち「だけ」を戦闘力順にソートしてコート分け
+    activePlayers.sort((a, b) => b.power - a.power);
+    
+    const courtMatches = [];
+    const actualCourtsCount = totalSlots / 4;
+
+    for (let courtIndex = 0; courtIndex < actualCourtsCount; courtIndex++) {
+        const currentFour = activePlayers.slice(courtIndex * 4, (courtIndex + 1) * 4);
+        
+        const p1 = currentFour[0];
+        const p2 = currentFour[1];
+        const p3 = currentFour[2];
+        const p4 = currentFour[3];
+
+        // 過去のペア被りが最も少ない組み合わせを全探索
+        const score1 = getPairCount(p1.name, p2.name) + getPairCount(p3.name, p4.name);
+        const score2 = getPairCount(p1.name, p3.name) + getPairCount(p2.name, p4.name);
+        const score3 = getPairCount(p1.name, p4.name) + getPairCount(p2.name, p3.name);
+
+        let teamA, teamB;
+        const minScore = Math.min(score1, score2, score3);
+
+        // スコア最小のパターンを採用（同点時は実力均衡のscore3を優先）
+        if (minScore === score3) {
+            teamA = [p1, p4]; teamB = [p2, p3];
+        } else if (minScore === score2) {
+            teamA = [p1, p3]; teamB = [p2, p4];
+        } else {
+            teamA = [p1, p2]; teamB = [p3, p4];
+        }
+
+        recordPair(teamA[0].name, teamA[1].name);
+        recordPair(teamB[0].name, teamB[1].name);
+
+        const finalTeams = Math.random() > 0.5 ? { t1: teamA, t2: teamB } : { t1: teamB, t2: teamA };
+
+        // 【改善】全体のコート数に対する現在の位置で、より正確にレベル分け
+        let levelLabel = "中級";
+        if (courtIndex === 0) {
+            levelLabel = "上級";
+        } else if (courtIndex === actualCourtsCount - 1 && actualCourtsCount > 1) {
+            levelLabel = "初級";
+        }
+
+        courtMatches.push({
+            courtNum: courtIndex + 1,
+            level: levelLabel,
+            team1: finalTeams.t1,
+            team2: finalTeams.t2
+        });
+    }
+
+    // 4. 画面への描画
+    const matchContainer = document.getElementById('matchContainer');
+    const restContainer = document.getElementById('restContainer');
+    matchContainer.innerHTML = '';
+
+    courtMatches.forEach((match) => {
+        const t1_power = match.team1[0].power + match.team1[1].power;
+        const t2_power = match.team2[0].power + match.team2[1].power;
+        
+        const p1_count = getPairCount(match.team1[0].name, match.team1[1].name) - 1;
+        const p2_count = getPairCount(match.team2[0].name, match.team2[1].name) - 1;
+        const p1_history_text = p1_count > 0 ? ` (連打${p1_count}回目)` : '';
+        const p2_history_text = p2_count > 0 ? ` (連打${p2_count}回目)` : '';
+
+        const html = `
+            <div class="court-card level-${match.level}">
+                <div class="court-header">
+                    <span>🏟️ コート ${match.courtNum}</span>
+                    <span class="level-badge badge-${match.level}">${match.level}枠</span>
+                </div>
+                <div class="match-row">
+                    <div class="team">
+                        ${match.team1[0].name} & ${match.team1[1].name}
+                        <span class="team-power">戦闘力: ${t1_power}${p1_history_text}</span>
+                    </div>
+                    <div class="vs">VS</div>
+                    <div class="team">
+                        ${match.team2[0].name} & ${match.team2[1].name}
+                        <span class="team-power">戦闘力: ${t2_power}${p2_history_text}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+        matchContainer.insertAdjacentHTML('beforeend', html);
+    });
+
+    // 5. お休みメンバーの表示（毎回ランダムに変わる）
+    if (restPlayers.length > 0) {
+        const restNames = restPlayers.map(p => `${p.name}(力:${p.power})`);
+        restContainer.innerHTML = `<span>${restNames.join(', ')}</span>`;
+    } else {
+        restContainer.innerHTML = 'なし（全員参戦！）';
+    }
+
+    const totalHistoryCount = Object.keys(pairHistory).length;
+    document.getElementById('historyInfo').textContent = `現在の蓄積履歴: ${totalHistoryCount}組`;
+    document.getElementById('resultWrapper').style.display = 'block';
+}
+</script>
+</body>
+</html>
